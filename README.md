@@ -1,206 +1,166 @@
 # DSH Running Sessions
 
-**一眼查看正在运行的 DSH 对话，一键跳转到对应会话。**
+**集中查看运行中与近期结束的 DSH 对话，识别结束状态，一键跳转并定位左侧工作区。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![DSH](https://img.shields.io/badge/DSH-%E2%89%A50.2.2--rc.3%20%3C0.3.0-blue)
-![Dependencies](https://img.shields.io/badge/runtime%20dependencies-0-brightgreen)
 
-`dsh-running-sessions` 是 DeepSeek Harness 的 Web UI 插件。在同时进行多个对话时，它把活动会话集中到一个实时列表，帮助你快速找到仍在执行任务或等待交互的对话。
-
-[功能](#功能) · [安装](#安装) · [使用](#使用) · [工作原理](#工作原理) · [开发](#开发与测试) · [English](#english)
+DeepSeek Harness Web UI 插件。适用于同时执行多个对话、追踪刚刚完成的任务，以及查找异常或等待交互的会话。
 
 ## 功能
 
-| 功能 | 说明 |
+- 左侧栏底部「运行会话」入口，展示默认最近 24 小时范围内的可见会话数量（包含活动与近期终态）。
+- 运行结束后仍保留记录，支持最近 **24 小时 / 3 天 / 7 天**。
+- 状态筛选：**全部、运行/等待、已结束、异常/受阻**。
+- 会话标题、工作目录、会话 ID、更新时间、结束时间与最多 500 字符的原因摘要。
+- 点击整行打开对话，同时展开对应工作区并滚动到已选中的会话。
+- 中文/英文文本、DSH 主题、键盘操作、折叠侧栏支持。
+- 无额外服务器或构建步骤；Host 使用 Zod 校验生命周期投影。
+
+## 1.2.0：近期活动与结束状态
+
+| 显示状态 | 数据依据 |
 | --- | --- |
-| 实时活动数量 | 左侧栏底部显示「运行会话」入口和活动会话数量 |
-| 会话信息 | 展示标题、状态、工作目录、更新时间及完整会话 ID |
-| 一键跳转 | 点击会话整行，在 DSH 中打开对应对话 |
-| 快速筛选 | 按标题、工作目录或会话 ID 筛选活动列表 |
-| 等待交互提示 | 区分「运行中」与「等待交互」，避免遗漏等待答复的任务 |
-| 子会话信息 | 显示会话目录中已列出的活动子会话及其父会话 ID |
-| 折叠侧栏支持 | 侧栏折叠后保留图标和活动数量 |
-| 主题与语言 | 使用 DSH 主题 tokens，提供中文和英文界面文本 |
-| 键盘操作 | 支持 Escape 关闭、Tab 焦点约束及关闭后的焦点恢复 |
+| 运行中 | DSH 当前 running 状态 |
+| 等待交互 | DSH 当前 pendingInteraction |
+| 已结束 | `turn/end` 的 `completed` 原因 |
+| 异常 | `turn/end` 的 `error`，附错误代码/消息摘要 |
+| 已取消 | `aborted`，附取消来源 |
+| 受阻 | `blocked` |
+| 达到 Token 上限 | `max-tokens` |
+| 已中断 | `interrupted` |
+| 已分叉 | `forked` |
+| 已停止（原因待确认） | 有开始记录、当前不运行，但尚无结束记录 |
+| 结束原因未知 | 新的或未识别的结束原因 |
 
-零第三方运行时依赖，无额外服务，也无需构建步骤。
+**停止运行不等于成功完成。** 插件只在日志明确记录 `completed` 时标记「已结束」。当前运行/等待状态优先于之前的终态；会话再次运行后，不继续显示上次异常摘要。
 
-## 环境要求
+范围规则：
 
-- DeepSeek Harness **Web UI**。
-- 声明的 DSH 兼容范围：`>=0.2.2-rc.3 <0.3.0`。
-- 当前安装与 API 核实基于 **DSH 0.2.2-rc.3**；兼容范围内其他版本未逐一验证。
-- 运行本地测试需要 Node.js；插件本身使用 DSH 提供的 React 运行时。
+- 活动会话始终显示，持续时间超过所选窗口也保留。
+- 已停止的会话按最近一次生命周期事件时间进入所选窗口。
+- 活动会话优先，其余按最近生命周期事件时间倒序。
+- 最多展示 **100 个近期非活动会话**，不限制活动会话数量。
+- 同一个会话只展示当前/最近一次状态，不逐个列出历史轮次。
+- 同一个会话 ID 的重复记录合并为一行。活动记录优先，其次保留最近活动时间。
+- 结束时间来自 `turn/end`，不是根据更新时间推测。
+- 默认入口计数使用 24 小时范围；弹窗选择其他时间范围后，其计数随范围更新。
 
 ## 安装
 
-### 1. 克隆仓库
+声明的 DSH 兼容范围为 `>=0.2.2-rc.3 <0.3.0`。1.2.0 的生命周期与侧栏契约依据 **DSH 0.2.2-rc.5** 核实，其他版本未逐一测试。
 
 ```bash
 git clone https://github.com/tk553521/dsh-running-sessions.git
 cd dsh-running-sessions
+npm ci --ignore-scripts
 ```
 
-### 2. 在 DSH 中添加插件
+在 DSH 的 **插件 / Plugins → 添加插件 / Add plugin** 中，以本地目录方式安装该目录，并启用插件。此项目尚未发布到 npm。
 
-打开 DSH 的 **插件 / Plugins** 管理页面，选择 **添加插件 / Add plugin**，以本地目录方式安装刚克隆的 `dsh-running-sessions` 目录，并确认插件已启用。
-
-此项目以本地 bundle 目录安装，**无需执行 `npm install` 或构建命令**。它不是一个已发布到 npm 的安装包。
-
-> 本地目录安装会引用该目录。安装后请保留目录；移动或删除它之前，应先从 DSH 中移除插件。
+本地链接安装依赖该目录及其依赖，请保留；移动或删除目录前先从 DSH 移除插件。
 
 ## 使用
 
-1. 在 DSH 左侧栏底部找到 **运行会话**。
-2. 点击入口，打开实时活动会话列表。
-3. 查看会话标题、运行状态、目录、更新时间和会话 ID。
-4. 在搜索框输入标题、目录片段或 ID，缩小列表范围。
-5. 点击目标会话整行，跳转到对应对话。
+1. 点击左侧栏底部 **运行会话**。
+2. 默认查看全部活动会话及最近 24 小时的结束记录。
+3. 通过状态、时间窗口和标题/目录/ID 搜索筛选。
+4. 点击会话整行，打开对话并定位左侧工作区。
+5. 按 Escape、点击关闭或弹窗外部可关闭列表。
 
-按 **Escape**、点击 **关闭** 或点击弹窗外部，均可关闭列表。
+### 左侧工作区联动
 
-### 活动状态如何计算？
+使用现有工作区控件的 `data-row-key`、`aria-expanded` 与 `aria-selected` 语义属性，不修改 DSH 源码和私有状态。定位时会展开侧栏及所属工作区/嵌套祖先，必要时通过原有按钮清除侧栏搜索、展开更多会话。
 
-- **运行中**：DSH 报告该会话正在执行。
-- **等待交互**：DSH 报告该会话有待处理的用户交互，即使此时未处于执行状态，也会保留在列表中。
-- 入口数量包含以上两种活动状态。
-- 列表按会话元数据的更新时间倒序排列；更新时间不是任务开始时间或运行时长。
+MutationObserver 最长等待 5 秒。定位完成或组件卸载时清理；用户切换其他会话时取消旧定位。过滤条件、子会话未出现在工作区树、或 DSH DOM 契约变化可能导致定位提示，对话仍已打开。
 
-### 覆盖范围
+## 工作原理与数据边界
 
-列表覆盖**当前 DSH Host 会话目录**中的活动会话，不汇总其他独立运行的 DSH Host。子会话展示依赖它是否已出现在当前目录中。
+Host 注册 `dshRunningSessionsLifecycle` 会话摘要投影，从已提交的 `turn/start` / `turn/end` 纯增量折叠生命周期状态。DSH 负责缓存、检查点、冷读取重放和向 Client 发布摘要。
 
-插件只读取会话元数据并执行界面导航，不修改对话内容、不取消任务，也不更改模型或权限配置。
+Client 通过 `useSessions` / `useSessionStatus` 使用摘要和实时状态：不自行折叠完整会话日志、不扫描磁盘、不为列表保留每个会话。过期时间用一次性边界定时器处理，不轮询 DSH。
 
-## 工作原理
+新安装后，历史状态需等待 DSH 发布或重放该会话的投影摘要；摘要缺失的闲置会话不会被猜测为成功完成。检查点可以帮助重启后的恢复，但可见性仍以 Host 实际提供的摘要为准。
 
-```text
-DSH 会话目录与实时状态
-          │
-          ├── useSessions
-          └── useSessionStatus
-                    │
-                    ▼
-             活动会话筛选与排序
-                    │
-          ┌─────────┴─────────┐
-          ▼                   ▼
-    侧栏入口和数量       弹窗列表与搜索
-                              │ 点击
-                              ▼
-                  uiWorkspace.openSession
-```
+只覆盖当前 DSH Host 会话目录，不汇总其他独立 Host。继承自父会话的日志不会被当作子会话自己的活动。插件不修改对话、不取消任务、不调整模型或权限。
 
-- 通过 DSH 的 selector hooks 订阅会话目录和状态，**不使用定时轮询**。
-- 实时状态优先于目录缓存；实时 running 值未知时回退到目录值。
-- 不扫描磁盘，不读取每个会话的完整历史，也不为展示列表保留未选中的会话。
-- 使用 `sidebar.footer.action` 和 `shell.overlay` 的附加插槽，不替换 DSH 应用根节点或内置面板。
-- 注册和组件资源随插件卸载或插槽卸载清理。
+错误摘要来自会话日志，可能包含任务相关信息；分享截图时请自行检查内容。
 
 ## 开发与测试
 
 ```bash
-# JavaScript 语法检查
-node --check index.js
-node --check client.js
-
-# 回归测试
-node --test test/client.test.cjs
+npm ci --ignore-scripts
+npm run check
+npm test
 ```
 
-现有 7 项测试覆盖：
+23 项回归测试覆盖活动筛选、实时状态优先级、重复会话 ID 合并、工作区归属、嵌套祖先、日志重放、不同终态、异常后重启、继承隔离、过期窗口、历史上限、投影回退和注册清理。
 
-- 活动会话筛选与更新时间排序；
-- 实时状态覆盖旧目录状态；
-- 未知实时状态的回退；
-- 等待交互的活动计数；
-- 子会话与空列表；
-- 同时间会话的确定性排序；
-- 插槽、语言资源的注册及清理。
-
-**验证边界：**安装生效和实时插槽注册已核实，以上回归测试已通过；测试未覆盖真实浏览器渲染、会话点击跳转、键盘焦点及明暗主题视觉效果。这些行为仍应在已认证的 DSH 页面中进行交互验证。
-
-### 项目结构
+验证边界：语法及纯逻辑测试已通过。真实浏览器渲染、结束状态推送、键盘焦点、侧栏联动与明暗主题仍需在已认证的 DSH 页面实测；插槽注册不等于这些交互已验证。
 
 ```text
 dsh-running-sessions/
-├── client.js           # Web UI、活动筛选、列表和导航
-├── index.js            # Host 入口
-├── cordis.patch.yml    # DSH bundle 注册
-├── package.json        # 包声明和资源导出
-├── icon.svg            # 原创插件图标
-├── locale/
-│   ├── en.json         # 英文插件介绍
-│   └── zh.json         # 中文插件介绍
-├── test/
-│   └── client.test.cjs # 回归测试
-├── LICENSE             # MIT 开源协议
+├── client.js              # UI、近期选择、筛选和侧栏联动
+├── index.js               # Host 投影注册
+├── lifecycle.js           # 纯日志生命周期折叠
+├── cordis.patch.yml       # DSH bundle 注册
+├── package.json
+├── package-lock.json
+├── locale/{en,zh}.json
+├── icon.svg
+├── test/client.test.cjs
+├── test/lifecycle.test.mjs
+├── LICENSE
 └── README.md
 ```
 
-### 更新
+## 更新
 
 ```bash
 git pull --ff-only
+npm ci --ignore-scripts
 ```
 
-更新本地目录后，重启 DSH 以确保已安装包加载新的 JavaScript 模块，再检查插件是否保持启用。仅拉取文件不保证当前页面已经加载新版代码。
+更新后重启 DSH，确保 Host 投影和 Client 都加载新模块，再检查插件启用状态。仅修改本地文件不保证当前页面加载新版。
 
 ## 反馈与贡献
 
-欢迎通过 [Issues](https://github.com/tk553521/dsh-running-sessions/issues) 提交问题或功能建议，也欢迎提交 Pull Request。
-
-报告问题时请提供 DSH 版本、复现步骤、预期行为和实际行为。附带日志或截图前，请移除会话内容及私人路径等信息。
+欢迎提交 [Issues](https://github.com/tk553521/dsh-running-sessions/issues) 或 Pull Request。报告问题时提供 DSH 版本、复现步骤及预期/实际结果；发布日志或截图前移除私人内容。
 
 ## 开源协议
 
-本项目采用 **[MIT License](LICENSE)**，允许使用、修改和分发，包括商业用途；分发时请保留版权声明和协议文本。
-
-Copyright © 2026 tk553521.
+[MIT License](LICENSE) © 2026 tk553521。
 
 ---
 
 ## English
 
-**See active DSH conversations at a glance and jump to any session with one click.**
+**Live and recently ended DSH conversations, with reliable outcomes and one-click sidebar navigation.**
 
-DSH Running Sessions is a lightweight DeepSeek Harness Web UI plugin. It adds a sidebar action with a live count and a searchable list of running or interaction-pending conversations.
+Version 1.2.0 keeps recent terminal records for 24 hours, 3 days or 7 days. Active conversations never expire from the list; up to 100 inactive records are shown. Filter by active, ended or error/blocked state, or search titles, directories and IDs.
 
-### Features
+Terminal states come from committed DSH `turn/end` reasons: completed, error, cancelled, blocked, token limit, interrupted and forked. A stopped running flag alone is never called successful completion. A new running turn overrides the previous outcome. A session shows its latest state, not an entry per historical turn.
 
-- Live activity count, including conversations awaiting user interaction.
-- Session title, status, working directory, update time and full session ID.
-- One-click navigation through DSH's `uiWorkspace.openSession` API.
-- Filtering by title, directory or ID.
-- Catalog-listed subagent sessions with parent IDs.
-- Chinese and English UI text and host theme tokens.
-- No third-party runtime dependencies, polling, extra server or build step.
+Duplicate records with the same session ID merge into one row. An active record wins. Otherwise, the record with the latest activity time wins.
 
-### Install
+The Host uses an incremental lifecycle projection with Zod validation. DSH owns checkpointing, replay and summary delivery. The Client does not load every session or poll DSH. Historical outcomes become visible once DSH publishes the relevant projection summary.
+
+### Install / update
 
 ```bash
 git clone https://github.com/tk553521/dsh-running-sessions.git
+cd dsh-running-sessions
+npm ci --ignore-scripts
 ```
 
-In DSH, open **Plugins → Add plugin**, install the cloned directory as a local bundle and enable it. Keep the directory after installation. No `npm install` is required, and this project is not published to npm.
+Install and enable the local directory through DSH **Plugins → Add plugin**. Keep the directory and dependencies. This package is not published to npm. Restart DSH after upgrades.
 
-Declared compatibility: `>=0.2.2-rc.3 <0.3.0`. Installation and API contracts were verified on DSH **0.2.2-rc.3**, not on every version in that range.
+Declared compatibility: `>=0.2.2-rc.3 <0.3.0`; lifecycle and sidebar contracts were checked against **0.2.2-rc.5**. Real-browser rendering, pushed status transitions and sidebar interactions still require verification in an authenticated DSH page.
 
-### Use
-
-Click **Running sessions** at the sidebar foot. Filter the list if needed, then click a session row to open its conversation. Press Escape, click Close or click outside the dialog to dismiss it.
-
-The list covers the current DSH Host's session catalog, not separate DSH Hosts. “Updated” is a metadata timestamp, not elapsed execution time. The plugin does not modify conversations or stop tasks.
-
-### Tests and verification
+### Development
 
 ```bash
-node --test test/client.test.cjs
+npm run check
+npm test
 ```
 
-Seven regression tests cover selection, live-status precedence, fallback, pending interactions, subagent rows, sorting and registration cleanup. Installation and live slot registration were verified. Real-browser rendering, navigation, focus behavior and light/dark appearance still require verification in an authenticated DSH page.
-
-### License
-
-[MIT](LICENSE) © 2026 tk553521.
+23 regression tests. Licensed under [MIT](LICENSE) © 2026 tk553521.

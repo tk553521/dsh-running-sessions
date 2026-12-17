@@ -32,6 +32,27 @@ test('includes catalog subagents and handles empty list',()=>{
 test('ties sort deterministically',()=>{
   assert.deepEqual(ids(plugin.selectActive(list([row('b',true),row('a',true)]),new Map())),['a','b']);
 });
+test('duplicate session ids collapse to the newest active row',()=>{
+  const source={byId:{older:row('shared',true,10),newer:row('shared',true,20)},ids:['older','newer'],phase:'ready'};
+  const result=plugin.selectActive(source,new Map());
+  assert.deepEqual(ids(result),['shared']);
+  assert.equal(result[0].updatedAt,20);
+});
+test('workspace reveal finds authoritative membership and expands ancestors first',()=>{
+  const items=[{workspaceId:'child',path:'C:\\work\\app',sessionIds:['target']},{workspaceId:'root',path:'C:\\work',sessionIds:[]},{workspaceId:'other',path:'C:\\workspace',sessionIds:[]}];
+  assert.deepEqual(Array.from(plugin.workspaceKeys(items,'target')),['root','child']);
+});
+test('ungrouped sessions use the browser ungrouped key',()=>{
+  assert.deepEqual(Array.from(plugin.workspaceKeys([],'target')),['']);
+});
+test('same basename does not override workspace membership',()=>{
+  const items=[{workspaceId:'a',path:'/first/app',sessionIds:[]},{workspaceId:'b',path:'/second/app',sessionIds:['target']}];
+  assert.deepEqual(Array.from(plugin.workspaceKeys(items,'target')),['b']);
+});
+test('workspace reveal does not mutate registry rows',()=>{
+  const items=Object.freeze([Object.freeze({workspaceId:'a',path:'/root',sessionIds:Object.freeze(['target'])})]);
+  assert.deepEqual(Array.from(plugin.workspaceKeys(items,'target')),['a']);
+});
 test('registers additive slots, locale, and disposal-owned resources',()=>{
   const registrations=[];const disposers=[];const localeCalls=[];
   plugin.apply({locale:{register(...args){localeCalls.push(args);return ()=>localeCalls.push('disposed');},bind(){return key=>key;}},uiWorkspace:{openSession(){}},effect(fn){const dispose=fn();if(typeof dispose==='function')disposers.push(dispose);},slots:{inject(name,fn){const dispose=fn();disposers.push(dispose);},register(options,view){registrations.push({options,view});return ()=>registrations.pop();}}});
